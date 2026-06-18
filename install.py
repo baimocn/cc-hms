@@ -37,6 +37,7 @@ HOOK_FILES = [
     "hermes-error-hook.py",
     "hermes-preference-hook.py",
     "hermes-profile-session-hook.py",
+    "hermes-recall-hook.py",
     "hermes-introspect-hook.py",
     "hermes-review-hook.py",
     "_helper.py",
@@ -160,6 +161,16 @@ def update_settings_hooks(dry_run: bool = False):
     if not has_pref:
         prompt_submit.append({
             "hooks": [{"async": True, "command": pref_hook_cmd, "shell": "powershell", "timeout": 5, "type": "command"}],
+            "matcher": ""
+        })
+        hooks["UserPromptSubmit"] = prompt_submit
+
+    # UserPromptSubmit hook (recall — auto-search related memories)
+    recall_hook_cmd = f"python {str(HOOKS_DIR / 'hermes-recall-hook.py').replace(chr(92), '/')}"
+    has_recall = any(recall_hook_cmd in str(entry) for entry in prompt_submit)
+    if not has_recall:
+        prompt_submit.append({
+            "hooks": [{"async": True, "command": recall_hook_cmd, "shell": "powershell", "timeout": 5, "type": "command"}],
             "matcher": ""
         })
         hooks["UserPromptSubmit"] = prompt_submit

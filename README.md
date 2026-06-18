@@ -98,12 +98,16 @@ cc-hms/
 ## 🪝 Hooks 自动化
 
 ```
-用户输入  ──→ hermes-preference-hook ──→ 自动提取偏好到画像
-工具失败  ──→ hermes-error-hook      ──→ 自动创建因果链
-会话开始  ──→ hermes-profile-session  ──→ 注入用户画像到上下文
-会话结束  ──→ hermes-introspect-hook  ──→ 自省 GC + 健康报告
-会话结束  ──→ hermes-review-hook      ──→ 会话复盘提取教训
+用户输入  ──→ hermes-recall-hook.py       ──→ 自动搜索相关记忆注入上下文 ⭐新
+用户输入  ──→ hermes-preference-hook.py    ──→ 自动提取偏好到画像
+工具失败  ──→ hermes-error-hook.py         ──→ 自动创建因果链
+会话开始  ──→ hermes-profile-session-hook  ──→ 注入画像+近期记忆+教训 ⭐增强
+会话结束  ──→ hermes-introspect-hook.py    ──→ 自省 GC + 健康报告
+会话结束  ──→ hermes-review-hook.py        ──→ 会话复盘提取教训
 ```
+
+> **关键改进**：`hermes-recall-hook` 让记忆系统从"只写不读"变成"读写平衡"——
+> 每条用户消息都会自动触发语义搜索，将相关历史记忆注入 Claude 的上下文。
 
 ## 🧮 搜索算法
 
