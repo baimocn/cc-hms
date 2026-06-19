@@ -10,6 +10,8 @@ Hermes Review Hook - 会话结束时自动分析 transcript，提取教训和决
   - 修正决策（assistant 说"不对"/"错了"后给新方案）
   - 用户反馈（user 说"没生效"/"不对"等）
   - 成功模式（操作序列最终成功）
+
+使用 HookWriter 进行多进程安全写入。
 """
 
 import json
@@ -21,6 +23,11 @@ import time
 from collections import Counter, defaultdict
 from datetime import datetime
 from pathlib import Path
+
+# 确保 hook 模块可导入
+_HOOKS_DIR = Path(__file__).parent
+if str(_HOOKS_DIR) not in sys.path:
+    sys.path.insert(0, str(_HOOKS_DIR))
 
 # ---------------------------------------------------------------------------
 # 超时保护：15 秒
@@ -52,21 +59,30 @@ def _setup_timeout(seconds: int):
         timer.daemon = True
         timer.start()
 
+# ---------------------------------------------------------------------------
+# DB path
+# ---------------------------------------------------------------------------
+
+def _get_db_path() -> str:
+    env = os.environ.get("HMS_DB_PATH")
+    if env:
+        return env
+    return str(Path.home() / ".claude" / "memory" / "vmem.db")
 
 # ---------------------------------------------------------------------------
-# 延迟导入 vmem store（避免每次启动都加载 sentence-transformers）
+# 延迟加载 vmem store（通过 HookWriter）
 # ---------------------------------------------------------------------------
 
-_vmem_store = None
+_hook_writer = None
 
 
-def _get_vmem_store():
-    global _vmem_store
-    if _vmem_store is None:
-        sys.path.insert(0, str(Path(os.path.expanduser("~/.claude/mcp-servers/vmem"))))
-        from store import MemoryVectorStore
-        _vmem_store = MemoryVectorStore()
-    return _vmem_store
+def _get_writer():
+    """懒加载 HookWriter。"""
+    global _hook_writer
+    if _hook_writer is None:
+        from _hook_writer import HookWriter
+        _hook_writer = HookWriter(_get_db_path(), timeout_sec=3.0)
+    return _hook_writer
 
 
 # ---------------------------------------------------------------------------
@@ -306,13 +322,13 @@ def _sanitize_fts_query(text: str) -> str:
     return cleaned
 
 
-def _is_duplicate(store, query_text: str, threshold: float = 0.85) -> bool:
+def _is_duplicate(writer, query_text: str, threshold: float = 0.85) -> bool:
     """用 vmem 的 FTS 检查是否已有类似记忆。"""
     try:
         safe_query = _sanitize_fts_query(query_text[:80])
         if not safe_query:
             return False
-        results = store.search_fts(safe_query, top_k=3)
+        results = writer.search_fts(safe_query, top_k=3)
         for r in results:
             if r.get("score", 0) > threshold:
                 return True
@@ -321,24 +337,22 @@ def _is_duplicate(store, query_text: str, threshold: float = 0.85) -> bool:
         return False
 
 
-def _store_lesson(session_prefix: str, lesson: dict) -> None:
-    """存储一条教训到 vmem。"""
+def _store_lesson(writer, session_prefix: str, lesson: dict) -> None:
+    """存储一条教训到 vmem（通过 HookWriter）。"""
     try:
-        store = _get_vmem_store()
-
         lesson_type = lesson.get("type", "unknown")
         detail = lesson.get("detail", "")
         is_repeated = lesson_type == "repeated_error"
 
         # 去重
         dedup_query = f"{lesson_type}: {detail[:60]}"
-        if _is_duplicate(store, dedup_query):
+        if _is_duplicate(writer, dedup_query):
             return
 
         # 构造 value
         value = json.dumps(lesson, ensure_ascii=False)
 
-        store.store(
+        writer.store_memory(
             key=f"review:{session_prefix}:{lesson_type}:{int(time.time())}",
             value=value,
             source="auto-review",
@@ -423,11 +437,15 @@ def main():
         successes = extract_success_patterns(messages)
         lessons.extend(successes)
 
-        # 4. 存储（去重后）
-        for lesson in lessons:
-            if _check_timeout(start_time, TIMEOUT):
-                break
-            _store_lesson(session_prefix, lesson)
+        # 4. 存储（去重后）— 使用 HookWriter 多进程安全写入
+        if lessons:
+            from _hook_writer import HookWriter
+            db_path = _get_db_path()
+            with HookWriter(db_path, timeout_sec=3.0) as writer:
+                for lesson in lessons:
+                    if _check_timeout(start_time, TIMEOUT):
+                        break
+                    _store_lesson(writer, session_prefix, lesson)
 
     except _Timeout:
         pass

@@ -186,5 +186,100 @@ def vmem_introspect() -> str:
     return json.dumps(get_store().introspect_health(), ensure_ascii=False, indent=2)
 
 
+@mcp.tool()
+def vmem_find_duplicates(threshold: float = 0.92) -> str:
+    """基于向量余弦相似度查找重复记忆对。
+
+    扫描所有记忆的 embedding，计算两两相似度，返回高于阈值的重复对。
+    当记录数超过 10000 时自动启用分块计算以控制内存。
+
+    Args:
+        threshold: 相似度阈值（0-1），默认 0.92，越高越严格。
+
+    Returns:
+        JSON 字符串，包含重复对列表（按相似度降序）。
+    """
+    try:
+        results = get_store().find_duplicates(threshold=threshold)
+        return json.dumps({
+            "ok": True,
+            "count": len(results),
+            "pairs": results,
+        }, ensure_ascii=False, indent=2)
+    except Exception as e:
+        return json.dumps({"ok": False, "error": str(e)}, ensure_ascii=False)
+
+
+@mcp.tool()
+def vmem_merge(key_a: str, key_b: str, strategy: str = "keep_richer") -> str:
+    """合并两条记忆为一条，保留幸存者并删除另一条。
+
+    支持三种合并策略：
+    - keep_richer: 保留信息更丰富的那条（value 长度、tags 数量、链接数综合评估）
+    - keep_newer: 保留 updated_at 较新的那条
+    - manual: 以 key_a 为幸存者，合并 key_b 的部分信息
+
+    合并后幸存者的置信度提升 10%（上限 1.0），原有的因果链接和记忆链接会被转移。
+
+    Args:
+        key_a: 第一条记忆的 key。
+        key_b: 第二条记忆的 key。
+        strategy: 合并策略，可选 "keep_richer"、"keep_newer"、"manual"。
+
+    Returns:
+        JSON 字符串，包含合并结果（幸存者 key、被合并 key、置信度变化、转移的链接数等）。
+    """
+    try:
+        result = get_store().merge_memories(key_a, key_b, strategy=strategy)
+        return json.dumps({"ok": True, **result}, ensure_ascii=False, indent=2)
+    except Exception as e:
+        return json.dumps({"ok": False, "error": str(e)}, ensure_ascii=False)
+
+
+@mcp.tool()
+def vmem_snapshot_export(path: str) -> str:
+    """导出当前记忆数据库的完整快照为 JSON 文件。
+
+    包含所有 memory_vectors 记录（向量以 base64 编码）、causal_links、
+    memory_links、topics、session_topics 等关联表数据，以及导出元信息。
+
+    Args:
+        path: 导出文件的保存路径（绝对路径或相对于工作目录）。
+
+    Returns:
+        JSON 字符串，包含导出统计信息（记录数、文件路径、schema 版本等）。
+    """
+    try:
+        result = get_store().snapshot_export(path)
+        return json.dumps({"ok": True, **result}, ensure_ascii=False, indent=2)
+    except Exception as e:
+        return json.dumps({"ok": False, "error": str(e)}, ensure_ascii=False)
+
+
+@mcp.tool()
+def vmem_snapshot_import(path: str, mode: str = "merge") -> str:
+    """从 JSON 快照文件导入记忆数据。
+
+    支持三种导入模式：
+    - merge: 已有 key 跳过，只导入新记录（默认）
+    - overwrite: 清空当前数据后全量导入
+    - upsert: 对比 updated_at，保留较新的记录
+
+    导入后会自动重建 FTS5 全文索引并运行 schema 迁移以确保兼容。
+
+    Args:
+        path: 快照 JSON 文件路径。
+        mode: 导入模式，可选 "merge"、"overwrite"、"upsert"。
+
+    Returns:
+        JSON 字符串，包含导入统计信息（导入数、跳过数、覆盖数等）。
+    """
+    try:
+        result = get_store().snapshot_import(path, mode=mode)
+        return json.dumps({"ok": True, **result}, ensure_ascii=False, indent=2)
+    except Exception as e:
+        return json.dumps({"ok": False, "error": str(e)}, ensure_ascii=False)
+
+
 if __name__ == "__main__":
     mcp.run()
